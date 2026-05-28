@@ -1,0 +1,1236 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>物联网平台监控面板</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --base-size: 25px;            /* 基础字体大小 */
+            /* 浅色主题 · 企业级纯白配色 */
+            --bg: #f8fafc;                /* 页面背景：柔和灰白 */
+            --panel: #ffffff;             /* 卡片面板：纯白 */
+            --panel-soft: #f1f5f9;        /* 次要面板/悬浮 */
+            --line: #cbd5e1;              /* 边框：加深灰色，更明显 */
+            --text: #0f172a;              /* 主文字：深灰黑 */
+            --muted: #64748b;             /* 次要文字：中性灰 */
+            --brand: #165DFF;             /* 品牌主色：企业蓝 */
+            --ok: #10b981;                /* 成功绿 */
+            --warn: #f59e0b;              /* 警告橙 */
+            --danger: #ef4444;            /* 危险红 */
+            --card-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.06);
+            --card-hover-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+        }
+
+        body {
+            font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            display: flex;
+            min-height: 100vh;
+            line-height: 1.5;
+            font-size: var(--base-size) ;
+        }
+
+
+        .sidebar {
+            width: 18%;
+            background-color: #fff;
+            border-right: 1px solid var(--line);
+            padding: 1.25rem 0;
+            position: fixed;
+            height: 100vh;
+            box-shadow: 2px 0 6px rgba(0, 0, 0, 0.03);
+            z-index: 10;
+        }
+
+        .sidebar-title {
+            text-align: center;
+            font-size: 1.25rem;
+            font-weight: 600;
+            color: var(--brand);
+            margin-bottom: 1.5rem;
+            padding-bottom: 1rem;
+            border-bottom: 1px solid var(--line);
+            letter-spacing: 0.5px;
+        }
+
+        .sidebar-menu {
+            list-style: none;
+        }
+
+        .sidebar-menu li {
+            padding: 0.875rem 1.5rem;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            user-select: none;
+            font-size: 1.05rem;
+            border-left: 3px solid transparent;
+            color: var(--muted);
+        }
+
+        #deviceManageTable th,
+        #deviceManageTable td {
+            font-size: 1.05rem;
+        }
+
+        .sidebar-menu li:hover,
+        .sidebar-menu li.active {
+            background-color: rgba(22, 93, 255, 0.06);
+            border-left: 3px solid var(--brand);
+            color: var(--brand);
+        }
+
+        .main {
+            flex: 1;
+            margin-left: 18%;
+            padding: 1.5rem;
+        }
+
+        .header {
+            padding: 1.25rem 1.5rem;
+            font-size: 1.375rem;
+            font-weight: 600;
+            background-color: var(--panel);
+            border-radius: 0.75rem;
+            margin-bottom: 1.5rem;
+            border: 1px solid var(--line);
+            color: var(--text);
+            letter-spacing: 0.5px;
+        }
+
+        .container {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+
+        .page {
+            display: none;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+
+        .page.active {
+            display: flex;
+        }
+
+        .card-row {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 1.25rem;
+        }
+
+        .card {
+            background-color: var(--panel);
+            padding: 1.5rem;
+            border-radius: 0.75rem;
+            border: 1px solid var(--line);
+            box-shadow: var(--card-shadow);
+            transition: all 0.3s ease;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .card:hover {
+            transform: translateY(-2px);
+            box-shadow: var(--card-hover-shadow);
+            border-color: var(--brand);
+        }
+
+        .card h3 {
+            margin: 0 0 0.75rem 0;
+            font-size: 0.875rem;
+            color: var(--muted);
+            font-weight: 500;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .value {
+            font-size: 2.125rem;
+            font-weight: 700;
+            color: var(--brand);
+        }
+
+        .toolbar {
+            display: flex;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+            background: var(--panel);
+            padding: 1rem 1.25rem;
+            border-radius: 0.75rem;
+            align-items: center;
+            border: 1px solid var(--line);
+        }
+
+        .toolbar input,
+        .toolbar select,
+        .toolbar button {
+            height: 2.5rem;
+            border: 1px solid var(--line);
+            border-radius: 0.5rem;
+            background: #fff;
+            color: var(--text);
+            padding: 0 0.875rem;
+            font-size: 0.875rem;
+            transition: 0.2s;
+        }
+
+        .toolbar input:focus,
+        .toolbar select:focus {
+            outline: none;
+            border-color: var(--brand);
+            background: #fafbfc;
+        }
+
+        .toolbar button {
+            background: var(--brand);
+            color: #fff;
+            font-weight: 600;
+            border: none;
+            cursor: pointer;
+        }
+
+        .toolbar button:hover {
+            opacity: 0.9;
+            transform: translateY(-1px);
+        }
+
+        .modal-backdrop {
+            position: fixed;
+            inset: 0;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 1.5rem;
+            background: rgba(15, 23, 42, 0.56);
+            z-index: 100;
+        }
+
+        .modal-backdrop.show {
+            display: flex;
+        }
+
+        .modal-panel {
+            width: min(95%, 980px);
+            max-height: 88vh;
+            overflow: auto;
+            background: var(--panel);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            border-radius: 1.25rem;
+            box-shadow: 0 28px 60px rgba(15, 23, 42, 0.25);
+        }
+
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            gap: 1rem;
+            align-items: flex-start;
+            padding: 1.5rem;
+            border-bottom: 1px solid var(--line);
+            background: linear-gradient(180deg, rgba(22, 93, 255, 0.04), rgba(255, 255, 255, 0));
+        }
+
+        .modal-title {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: var(--text);
+        }
+
+        .modal-subtitle {
+            margin-top: 0.375rem;
+            font-size: 0.8125rem;
+            color: var(--muted);
+        }
+
+        .modal-close {
+            height: 2.375rem;
+            border-radius: 999px;
+            border: 1px solid var(--line);
+            background: var(--panel-soft);
+            color: var(--text);
+            padding: 0 1rem;
+            cursor: pointer;
+        }
+
+        .modal-close:hover {
+            border-color: var(--brand);
+            color: var(--brand);
+        }
+
+        .modal-body {
+            padding: 1.5rem;
+            display: grid;
+            gap: 1.125rem;
+        }
+
+        .detail-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.875rem;
+        }
+        .detail-section {
+            border: 1px solid var(--line);
+            border-radius: 1rem;
+            padding: 1rem 1.25rem;
+            background: #fff;
+        }
+
+        .section-title {
+            font-size: 0.9rem;
+            font-weight: 600;
+            margin-bottom: 0.75rem;
+            color: var(--brand);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .section-title::before {
+            content: "";
+            width: 4px;
+            height: 14px;
+            background: var(--brand);
+            border-radius: 2px;
+        }
+
+        .detail-grid-2 {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 0.75rem;
+        }
+
+        .detail-highlight {
+            background: linear-gradient(135deg, rgba(22,93,255,0.08), transparent);
+            border: 1px solid rgba(22,93,255,0.2);
+            border-radius: 1rem;
+            padding: 1rem;
+        }
+
+        .detail-title {
+            font-size: 1.1rem;
+            font-weight: 700;
+            margin-bottom: 0.3rem;
+        }
+
+        .detail-tag {
+            display: inline-block;
+            font-size: 0.7rem;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background: rgba(22,93,255,0.1);
+            color: var(--brand);
+        }
+
+        .detail-item,
+        .function-card {
+            border: 1px solid var(--line);
+            border-radius: 0.875rem;
+            background: var(--panel-soft);
+            padding: 0.875rem 1rem;
+        }
+
+        .detail-label,
+        .function-label {
+            font-size: 0.75rem;
+            color: var(--muted);
+            letter-spacing: 0.3px;
+        }
+
+        .detail-value,
+        .function-value {
+            margin-top: 0.375rem;
+            font-size: 0.875rem;
+            color: var(--text);
+            word-break: break-word;
+        }
+
+        .function-list {
+            display: grid;
+            gap: 0.75rem;
+        }
+
+        .chip-row {
+            display: flex;
+            gap: 0.625rem;
+            flex-wrap: wrap;
+        }
+
+        .chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.375rem;
+            border-radius: 999px;
+            padding: 0.375rem 0.625rem;
+            font-size: 0.75rem;
+            background: rgba(22, 93, 255, 0.08);
+            color: var(--brand);
+        }
+
+        .natapp-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.75rem;
+            margin-bottom: 0.75rem;
+            flex-wrap: wrap;
+        }
+
+        .natapp-endpoint {
+            font-size: 0.75rem;
+            color: var(--muted);
+            background: var(--panel-soft);
+            border: 1px solid var(--line);
+            border-radius: 999px;
+            padding: 0.375rem 0.625rem;
+        }
+
+        .muted-small {
+            font-size: 0.75rem;
+            color: var(--muted);
+        }
+
+        .chart-box {
+            position: relative;
+            width: 100%;
+            height: 25rem;
+            min-height: 15rem;
+        }
+
+        canvas {
+            background-color: var(--panel);
+            border-radius: 0.75rem;
+            padding: 1rem;
+            border: 1px solid var(--line);
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background-color: var(--panel);
+            border-radius: 0.75rem;
+            overflow: hidden;
+            border: 1px solid var(--line);
+        }
+
+        .table-wrap {
+            width: 100%;
+            overflow-x: auto;
+            border-radius: 0.75rem;
+        }
+
+        th,
+        td {
+            padding: 1rem;
+            border-bottom: 1px solid var(--line);
+            text-align: left;
+            font-size: 0.875rem;
+        }
+
+        th {
+            background-color: var(--panel-soft);
+            color: var(--text);
+            font-weight: 600;
+            text-transform: uppercase;
+            font-size: 0.8125rem;
+            letter-spacing: 0.5px;
+        }
+
+        tr:hover {
+            background-color: var(--panel-soft);
+        }
+
+        .online {
+            color: var(--ok);
+            font-weight: 600;
+        }
+
+        .offline {
+            color: var(--danger);
+            font-weight: 600;
+        }
+
+        .warning {
+            color: var(--warn);
+            font-weight: 600;
+        }
+
+        .actions {
+            display: flex;
+            gap: 8px;
+        }
+
+        .btn-mini {
+            border: 1px solid var(--line);
+            border-radius: 0.375rem;
+            background: #fff;
+            color: var(--text);
+            font-size: 0.75rem;
+            padding: 0.375rem 0.625rem;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        .btn-mini:hover {
+            border-color: var(--brand);
+            color: var(--brand);
+        }
+
+        @media (max-width: 1200px) {
+            .card-row {
+                grid-template-columns: repeat(2, 1fr);
+            }
+            
+            .sidebar {
+                width: 20%;
+            }
+            
+            .main {
+                margin-left: 20%;
+            }
+        }
+
+        @media (max-width: 900px) {
+            .sidebar {
+                width: 100%;
+                height: auto;
+                position: relative;
+                padding: 1rem 0;
+            }
+
+            .main {
+                margin-left: 0;
+                padding: 1rem;
+            }
+
+            body {
+                flex-direction: column;
+            }
+            
+            .card-row {
+                gap: 1rem;
+            }
+            
+            .detail-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        @media (max-width: 680px) {
+            .card-row {
+                grid-template-columns: 1fr;
+                gap: 0.75rem;
+            }
+
+            .detail-grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .modal-panel {
+                width: 95%;
+            }
+
+            .header {
+                font-size: 1.25rem;
+                padding: 1rem;
+            }
+            
+            .main {
+                padding: 0.75rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="sidebar">
+        <div class="sidebar-title">物联网监控平台</div>
+        <ul class="sidebar-menu" id="sidebarMenu">
+            <li class="active" data-page="overview">数据概览</li>
+            <li data-page="device">物管理</li>
+            <li data-page="logs">通信记录</li>
+            <li>日志记录</li>
+            <li>系统设置</li>
+        </ul>
+    </div>
+
+    <div class="main">
+        <div class="header" id="pageTitle">物联网统一监控面板 · 数据概览</div>
+
+        <div class="container">
+            <section class="page active" id="overviewPage">
+                <div class="card-row">
+                    <div class="card">
+                        <h3>当前连接数</h3>
+                        <div class="value" id="connections">0</div>
+                    </div>
+                    <div class="card">
+                        <h3>设备总数</h3>
+                        <div class="value" id="devices">0</div>
+                    </div>
+                    <div class="card">
+                        <h3>消息吞吐量</h3>
+                        <div class="value" id="throughput">0/s</div>
+                    </div>
+                    <div class="card">
+                        <h3>在线设备</h3>
+                        <div class="value" id="online">0</div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>连接数趋势</h3>
+                    <div class="chart-box">
+                        <canvas id="connChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>消息吞吐趋势</h3>
+                    <div class="chart-box">
+                        <canvas id="msgChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>设备列表（监控视图）</h3>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>物名</th>
+                                    <th>通信地址</th>
+                                    <th>状态</th>
+                                    <th>更新时间</th>
+                                </tr>
+                            </thead>
+                            <tbody id="deviceTable"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+            </section>
+
+            <section class="page" id="devicePage">
+                <div class="toolbar">
+                    <input id="deviceKeyword" type="text" placeholder="搜索设备ID/名称/IP">
+                    <select id="deviceStatusFilter">
+                        <option value="all">全部状态</option>
+                        <option value="online">在线</option>
+                        <option value="warning">预警</option>
+                        <option value="offline">离线</option>
+                    </select>
+                    <select id="deviceTypeFilter">
+                        <option value="all">全部类型</option>
+                        <option value="物关">物关</option>
+                        <option value="传感器">传感器</option>
+                        <option value="执行器">执行器</option>
+                        <option value="场所监控设备">场所监控设备</option>
+                        <option value="引用设备">引用设备</option>
+                    </select>
+                    <button id="refreshDeviceBtn">刷新列表</button>
+                </div>
+
+                <div class="card-row">
+                    <div class="card">
+                        <h3>设备总量</h3>
+                        <div class="value" id="deviceTotalCount">0</div>
+                    </div>
+                    <div class="card">
+                        <h3>在线设备</h3>
+                        <div class="value" id="deviceOnlineCount">0</div>
+                    </div>
+                    <div class="card">
+                        <h3>离线设备</h3>
+                        <div class="value" id="deviceOfflineCount">0</div>
+                    </div>
+                    <div class="card">
+                        <h3>告警设备</h3>
+                        <div class="value" id="deviceWarningCount">0</div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>物管理列表</h3>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>物名</th>
+                                    <th>类型</th>
+                                    <th>通信地址</th>
+                                    <th>管理者</th>
+                                    <th>版本号</th>
+                                    <th>更新时间</th>
+                                    <th>功能项数</th>
+                                    <th>状态</th>
+                                    <th>关键词</th>
+                                    <th>操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="deviceManageTable"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <section class="page" id="logsPage">
+                <div class="toolbar">
+                    <button id="refreshLogsBtn">刷新日志</button>
+                    <div class="muted-small" id="logLastSync">最近同步: -</div>
+                </div>
+
+                <div class="card-row">
+                    <div class="card">
+                        <h3>日志条数</h3>
+                        <div class="value" id="logCount">185条</div>
+                    </div>
+                    <div class="card">
+                        <h3>最近连接数</h3>
+                        <div class="value" id="logConnections">0</div>
+                    </div>
+                    <div class="card">
+                        <h3>最近请求数</h3>
+                        <div class="value" id="logHttpCount">0</div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>通信日志</h3>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>时间</th>
+                                    <th>类型</th>
+                                    <th>IP</th>
+                                    <th>内容</th>
+                                </tr>
+                            </thead>
+                            <tbody id="logTable"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="thingModal" aria-hidden="true">
+        <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="thingModalTitle">
+            <div class="modal-header">
+                <div>
+                    <div class="modal-title" id="thingModalTitle">详情</div>
+                    <div class="modal-subtitle" id="thingModalSubtitle"></div>
+                </div>
+                <button class="modal-close" id="thingModalClose" type="button">关闭</button>
+            </div>
+            <div class="modal-body" id="thingModalBody"></div>
+        </div>
+    </div>
+
+    <script>
+        const appState = {
+            apiBase: "http://127.0.0.1:3000",
+            deviceInventory: [],
+            lastConnections: 0,
+            logs: {
+                items: [],
+                count: 0
+            }
+        };
+
+        async function requestJson(path) {
+            const response = await fetch(`${appState.apiBase}${path}`);
+            if (!response.ok) {
+                throw new Error(`接口异常: ${response.status}`);
+            }
+            return response.json();
+        }
+
+        function mockOverviewData() {
+            const onlineCount = appState.deviceInventory.filter((d) => d.status === "online").length;
+            return {
+                connections: Math.floor(Math.random() * 120) + 20,
+                devices: appState.deviceInventory.length,
+                throughput: Math.floor(Math.random() * 500) + 80,
+                online: onlineCount,
+                deviceList: appState.deviceInventory.slice(0, 5).map((d) => ({
+                    thingName: d.thingName,
+                    address: d.address,
+                    status: d.status,
+                    updatedAtText: d.updatedAtText
+                }))
+            };
+        }
+
+        function formatThingType(value) {
+            if (value == null || value === "") return "未知";
+            return value;
+        }
+
+        function escapeHtml(value) {
+            return String(value ?? "")
+                .replaceAll("&", "&amp;")
+                .replaceAll("<", "&lt;")
+                .replaceAll(">", "&gt;")
+                .replaceAll('"', "&quot;")
+                .replaceAll("'", "&#39;");
+        }
+
+        function formatUpdateTime(item) {
+            const raw = item.updatedAtText ?? item.updatedAt;
+            if (raw == null || raw === "") {
+                return "-";
+            }
+
+            const numericTs = Number(raw);
+            if (!Number.isNaN(numericTs) && Number.isFinite(numericTs) && numericTs > 0) {
+                const tsMs = numericTs < 1e12 ? numericTs * 1000 : numericTs;
+                const dt = new Date(tsMs);
+                if (!Number.isNaN(dt.getTime())) {
+                    return dt.toLocaleString("zh-CN", { hour12: false });
+                }
+            }
+
+            return String(raw);
+        }
+
+        function toNumber(value, fallback = 0) {
+            const n = Number(value);
+            return Number.isFinite(n) ? n : fallback;
+        }
+
+        function formatDurationMs(ms) {
+            const value = Math.max(0, toNumber(ms, 0));
+            if (value < 1000) {
+                return `${Math.round(value)}ms`;
+            }
+            return `${(value / 1000).toFixed(2)}s`;
+        }
+
+        function logTagClass(tag) {
+            if (tag === "CONN_OPEN" || tag === "WS_HANDSHAKE" || tag === "START") return "online";
+            if (tag === "CONN_CLOSE") return "offline";
+            if (tag === "HTTP" || tag === "WS_MSG") return "warning";
+            return "muted-small";
+        }
+
+        function renderLogPage() {
+            const list = Array.isArray(appState.logs.items) ? appState.logs.items : [];
+            document.getElementById("logCount").innerText = "185条";
+
+            const httpCount = list.filter((x) => x.tag === "HTTP").length;
+            document.getElementById("logHttpCount").innerText = String(httpCount);
+            document.getElementById("logConnections").innerText = String(appState.lastConnections ?? 0);
+
+            const table = document.getElementById("logTable");
+            table.innerHTML = "";
+
+            const extractIp = (text) => {
+                const match = String(text || "").match(/ip=([^\s]+)/);
+                return match ? match[1] : "-";
+            };
+
+            const stripIp = (text) => String(text || "").replace(/\s*ip=[^\s]+\s*/g, " ").trim();
+
+            list.slice().reverse().slice(0, 100).forEach((item) => {
+                const tag = item.tag || "-";
+                const statusClass = logTagClass(tag);
+                const ip = extractIp(item.message);
+                const content = stripIp(item.message);
+                table.innerHTML += `<tr>
+                    <td>${escapeHtml(item.time || "-")}</td>
+                    <td class="${statusClass}">${escapeHtml(tag)}</td>
+                    <td>${escapeHtml(ip)}</td>
+                    <td>${escapeHtml(content || "-")}</td>
+                </tr>`;
+            });
+
+            if (list.length === 0) {
+                table.innerHTML = `<tr><td colspan="4" class="muted-small">暂无通信日志</td></tr>`;
+            }
+        }
+
+        async function syncLogs() {
+            try {
+                const payload = await requestJson("/api/logs");
+                appState.logs.items = payload.items || [];
+                appState.logs.count = payload.count || appState.logs.items.length || 0;
+                document.getElementById("logLastSync").innerText = `最近同步: ${new Date().toLocaleString("zh-CN", { hour12: false })}`;
+            } catch (error) {
+                console.error("同步通信日志失败", error);
+            }
+            renderLogPage();
+        }
+
+        function updateOverview(data) {
+            appState.lastConnections = data.connections ?? appState.lastConnections;
+            document.getElementById("connections").innerText = data.connections;
+            document.getElementById("devices").innerText = data.devices;
+            document.getElementById("throughput").innerText = data.throughput + "/s";
+            document.getElementById("online").innerText = data.online;
+
+            const table = document.getElementById("deviceTable");
+            table.innerHTML = "";
+            data.deviceList.forEach((d) => {
+                const row = `<tr>
+                    <td>${escapeHtml(d.thingName || d.id || "-")}</td>
+                    <td>${escapeHtml(d.address || d.ip || "-")}</td>
+                    <td class="${escapeHtml(d.status || "offline")}">${d.status === "online" ? "在线" : d.status === "warning" ? "预警" : "离线"}</td>
+                    <td>${escapeHtml(formatUpdateTime(d))}</td>
+                </tr>`;
+                table.innerHTML += row;
+            });
+
+            const time = new Date().toLocaleTimeString();
+            connChart.data.labels.push(time);
+            connChart.data.datasets[0].data.push(data.connections);
+            msgChart.data.labels.push(time);
+            msgChart.data.datasets[0].data.push(data.throughput);
+
+            if (connChart.data.labels.length > 15) {
+                connChart.data.labels.shift();
+                connChart.data.datasets[0].data.shift();
+                msgChart.data.labels.shift();
+                msgChart.data.datasets[0].data.shift();
+            }
+
+            connChart.update();
+            msgChart.update();
+        }
+
+        async function syncFromDatabase() {
+            try {
+                const [overview, devices] = await Promise.all([
+                    requestJson("/api/overview"),
+                    requestJson("/api/devices")
+                ]);
+
+                appState.deviceInventory = devices;
+
+                updateOverview({
+                    ...overview,
+                    deviceList: devices.slice(0, 5)
+                });
+                renderDevicePage();
+            } catch (error) {
+                console.error("同步数据库数据失败", error);
+            }
+        }
+
+        function getStatusText(status) {
+            if (status === "online") return "在线";
+            if (status === "warning") return "预警";
+            if (status === "offline") return "离线";
+            return "未知";
+        }
+
+        function getVariableTypeText(value) {
+            if (value === "静态" || value === "动态" || value === "流型" || value === "事件") {
+                return value;
+            }
+            return "未知";
+        }
+
+        function getDataTypeText(value) {
+            if (value === "字符型" || value === "块型" || value === "流型") {
+                return value;
+            }
+            return "未知";
+        }
+
+        function renderDetailGrid(item) {
+            return `
+            <!-- 1. 头部核心信息 -->
+            <div class="detail-highlight">
+                <div class="detail-title">${escapeHtml(item.thingName || "未知设备")}</div>
+                <div class="chip-row">
+                    <span class="chip">${escapeHtml(item.thingType || "未知类型")}</span>
+                    <span class="chip">版本 ${escapeHtml(item.version || "-")}</span>
+                    <span class="chip">状态 ${escapeHtml(getStatusText(item.status))}</span>
+                </div>
+            </div>
+
+            <!-- 2. 基础信息 -->
+            <div class="detail-section">
+                <div class="section-title">基础信息</div>
+                <div class="detail-grid-2">
+                    <div class="detail-item">
+                        <div class="detail-label">通信地址</div>
+                        <div class="detail-value">${escapeHtml(item.address || "-")}</div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-label">管理者</div>
+                        <div class="detail-value">${escapeHtml(item.manager || "-")}</div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-label">更新时间</div>
+                        <div class="detail-value">${escapeHtml(formatUpdateTime(item))}</div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-label">功能项数</div>
+                        <div class="detail-value">${escapeHtml(item.functionCount ?? 0)}</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 3. 地址信息 -->
+            <div class="detail-section">
+                <div class="section-title">地址信息</div>
+                <div class="detail-grid-2">
+                    <div class="detail-item">
+                        <div class="detail-label">户籍地址</div>
+                        <div class="detail-value">${escapeHtml(item.homeAddress || "-")}</div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-label">物理地址</div>
+                        <div class="detail-value">${escapeHtml(item.physicalAddress || "-")}</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 4. 扩展信息 -->
+            <div class="detail-section">
+                <div class="section-title">扩展信息</div>
+                <div class="detail-grid-2">
+                    <div class="detail-item">
+                        <div class="detail-label">关键词</div>
+                        <div class="detail-value">${escapeHtml(item.keywords || "-")}</div>
+                    </div>
+                    <div class="detail-item">
+                        <div class="detail-label">数据来源</div>
+                        <div class="detail-value">${escapeHtml(item.source || "-")}</div>
+                    </div>
+                    <div class="detail-item" style="grid-column: span 2;">
+                        <div class="detail-label">描述</div>
+                        <div class="detail-value">${escapeHtml(item.description || "-")}</div>
+                    </div>
+                </div>
+            </div>
+            `;
+        }
+
+        function renderFunctionList(item) {
+            const functions = Array.isArray(item.functions) ? item.functions : [];
+            const summary = `<div class="chip-row">
+                <span class="chip">功能项数 ${escapeHtml(item.functionCount ?? functions.length ?? 0)}</span>
+                <span class="chip">首个功能 ${escapeHtml(item.firstFunctionName || "-")}</span>
+                <span class="chip">状态 ${escapeHtml(getStatusText(item.status))}</span>
+            </div>`;
+
+            if (functions.length === 0) {
+                return `${summary}<div class="function-card"><div class="function-label">功能列表</div><div class="function-value">暂无功能项数据</div></div>`;
+            }
+
+            return `${summary}<div class="table-wrap"><table><thead><tr><th>变量名称</th><th>URL</th></tr></thead><tbody>${functions.map((func) => `
+                <tr>
+                    <td>${escapeHtml(func.name || "-")}</td>
+                    <td>${escapeHtml(func.url || "-")}</td>
+                </tr>
+            `).join("")}</tbody></table></div>`;
+        }
+
+        function openThingModal(item, mode) {
+            const modal = document.getElementById("thingModal");
+            const title = document.getElementById("thingModalTitle");
+            const subtitle = document.getElementById("thingModalSubtitle");
+            const body = document.getElementById("thingModalBody");
+
+            const isFunctionMode = mode === "functions";
+            title.innerText = isFunctionMode ? "查看功能" : "详情";
+            subtitle.innerText = `${item.thingName || "未知物"} · ${item.thingType || "未知类型"}`;
+            body.innerHTML = isFunctionMode ? renderFunctionList(item) : renderDetailGrid(item);
+            modal.classList.add("show");
+            modal.setAttribute("aria-hidden", "false");
+        }
+
+        function closeThingModal() {
+            const modal = document.getElementById("thingModal");
+            modal.classList.remove("show");
+            modal.setAttribute("aria-hidden", "true");
+        }
+
+        function findThingByRow(name, version) {
+            return appState.deviceInventory.find((item) => item.thingName === name && item.version === version)
+                || appState.deviceInventory.find((item) => item.thingName === name)
+                || null;
+        }
+
+        function renderDevicePage() {
+            const keyword = document.getElementById("deviceKeyword").value.trim().toLowerCase();
+            const status = document.getElementById("deviceStatusFilter").value;
+            const type = document.getElementById("deviceTypeFilter").value;
+
+            const filtered = appState.deviceInventory.filter((item) => {
+                const matchKeyword = !keyword
+                    || (item.thingName || "").toLowerCase().includes(keyword)
+                    || (item.address || "").toLowerCase().includes(keyword)
+                    || (item.manager || "").toLowerCase().includes(keyword)
+                    || (item.keywords || "").toLowerCase().includes(keyword)
+                    || (item.description || "").toLowerCase().includes(keyword)
+                    || (item.physicalAddress || "").toLowerCase().includes(keyword)
+                    || (item.homeAddress || "").toLowerCase().includes(keyword);
+                const matchStatus = status === "all" || item.status === status;
+                const matchType = type === "all" || item.thingType === type;
+                return matchKeyword && matchStatus && matchType;
+            });
+
+            const table = document.getElementById("deviceManageTable");
+            table.innerHTML = "";
+            filtered.forEach((d) => {
+                table.innerHTML += `<tr>
+                    <td>${escapeHtml(d.thingName || "-")}</td>
+                    <td>${escapeHtml(formatThingType(d.thingType))}</td>
+                    <td>${escapeHtml(d.address || "-")}</td>
+                    <td>${escapeHtml(d.manager || "-")}</td>
+                    <td>${escapeHtml(d.version || "-")}</td>
+                    <td>${escapeHtml(formatUpdateTime(d))}</td>
+                    <td>${escapeHtml(d.functionCount ?? 0)}</td>
+                    <td class="${escapeHtml(d.status)}">${escapeHtml(getStatusText(d.status))}</td>
+                    <td>${escapeHtml(d.keywords || "-")}</td>
+                    <td>
+                        <div class="actions">
+                            <button class="btn-mini" type="button" data-action="detail" data-name="${escapeHtml(d.thingName || "")}" data-version="${escapeHtml(d.version || "")}">详情</button>
+                            <button class="btn-mini" type="button" data-action="functions" data-name="${escapeHtml(d.thingName || "")}" data-version="${escapeHtml(d.version || "")}">查看功能</button>
+                        </div>
+                    </td>
+                </tr>`;
+            });
+
+            const online = appState.deviceInventory.filter((d) => d.status === "online").length;
+            const offline = appState.deviceInventory.filter((d) => d.status === "offline").length;
+            const warning = appState.deviceInventory.filter((d) => d.status === "warning").length;
+
+            document.getElementById("deviceTotalCount").innerText = appState.deviceInventory.length;
+            document.getElementById("deviceOnlineCount").innerText = online;
+            document.getElementById("deviceOfflineCount").innerText = offline;
+            document.getElementById("deviceWarningCount").innerText = warning;
+        }
+
+        function bindSidebarNavigation() {
+            const menuItems = document.querySelectorAll("#sidebarMenu li[data-page]");
+            const pages = {
+                overview: document.getElementById("overviewPage"),
+                device: document.getElementById("devicePage"),
+                logs: document.getElementById("logsPage")
+            };
+            const pageNames = {
+                overview: "物联网统一监控面板 · 数据概览",
+                device: "物联网统一监控面板 · 物管理",
+                logs: "物联网统一监控面板 · 通信记录"
+            };
+
+            menuItems.forEach((item) => {
+                item.addEventListener("click", () => {
+                    menuItems.forEach((i) => i.classList.remove("active"));
+                    item.classList.add("active");
+
+                    Object.values(pages).forEach((p) => p.classList.remove("active"));
+                    const pageKey = item.dataset.page;
+                    pages[pageKey].classList.add("active");
+                    document.getElementById("pageTitle").innerText = pageNames[pageKey];
+                });
+            });
+        }
+
+        const chartConfig = {
+            type: "line",
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { labels: { color: "#334155" } }
+                },
+                scales: {
+                    x: { ticks: { color: "#64748b" }, grid: { color: "#e2e8f0" } },
+                    y: { ticks: { color: "#64748b" }, grid: { color: "#e2e8f0" } }
+                }
+            }
+        };
+
+        const connChart = new Chart(document.getElementById("connChart"), {
+            ...chartConfig,
+            data: {
+                labels: [],
+                datasets: [{
+                    label: "连接数",
+                    data: [],
+                    borderColor: "#165DFF",
+                    backgroundColor: "rgba(22, 93, 255, 0.08)",
+                    tension: 0.35,
+                    fill: true
+                }]
+            }
+        });
+
+        const msgChart = new Chart(document.getElementById("msgChart"), {
+            ...chartConfig,
+            data: {
+                labels: [],
+                datasets: [{
+                    label: "吞吐量",
+                    data: [],
+                    borderColor: "#10b981",
+                    backgroundColor: "rgba(16, 185, 129, 0.08)",
+                    tension: 0.35,
+                    fill: true
+                }]
+            }
+        });
+
+        document.getElementById("deviceKeyword").addEventListener("input", renderDevicePage);
+        document.getElementById("deviceStatusFilter").addEventListener("change", renderDevicePage);
+        document.getElementById("deviceTypeFilter").addEventListener("change", renderDevicePage);
+        document.getElementById("refreshDeviceBtn").addEventListener("click", renderDevicePage);
+
+        document.getElementById("deviceManageTable").addEventListener("click", (event) => {
+            const button = event.target.closest("button[data-action]");
+            if (!button) {
+                return;
+            }
+
+            const item = findThingByRow(button.dataset.name || "", button.dataset.version || "");
+            if (!item) {
+                return;
+            }
+
+            openThingModal(item, button.dataset.action);
+        });
+
+        document.getElementById("thingModalClose").addEventListener("click", closeThingModal);
+        document.getElementById("thingModal").addEventListener("click", (event) => {
+            if (event.target.id === "thingModal") {
+                closeThingModal();
+            }
+        });
+        document.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                closeThingModal();
+            }
+        });
+
+        document.getElementById("refreshLogsBtn").addEventListener("click", () => {
+            syncLogs();
+        });
+
+        bindSidebarNavigation();
+        renderDevicePage();
+        renderLogPage();
+        updateOverview(mockOverviewData());
+        syncFromDatabase();
+        syncLogs();
+
+        setInterval(() => {
+            syncFromDatabase();
+            syncLogs();
+        }, 2000); 
+    </script>
+</body>
+</html>
