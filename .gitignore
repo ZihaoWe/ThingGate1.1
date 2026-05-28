@@ -1,0 +1,43 @@
+# Build output
+cmake-build-debug/
+cmake-build-release/
+build/
+*.exe
+*.o
+*.obj
+
+# SQLite database
+*.db
+
+# Logs
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Express 后端（已被 C 服务替代）
+backend/
+backend1/
+
+# 前端依赖
+node_modules/
+
+# Node.js
+package.json
+package-lock.json
+
+# 静态资源
+material/
+
+# 性能测试
+perf_test/
+
+# ThingBrowser frontend (separate repo)
+ThingBrowser-main/
+
+# OS files
+Thumbs.db
+Desktop.ini
