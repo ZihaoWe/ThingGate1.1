@@ -448,20 +448,37 @@ static void handle_things_geo(SOCKET fd, const char *path,
             const char *lat_pos = strstr(geo_pos, "\"platform:latitude\"");
             const char *lng_pos = strstr(geo_pos, "\"platform:longitude\"");
             if (lat_pos) {
-                lat_pos = strchr(lat_pos, ':');
+                /* 跳过键名找到后面的冒号 + 数字 */
+                lat_pos = strchr(lat_pos + strlen("\"platform:latitude\""), ':');
                 if (lat_pos) lat = atof(lat_pos + 1);
             }
             if (lng_pos) {
-                lng_pos = strchr(lng_pos, ':');
+                lng_pos = strchr(lng_pos + strlen("\"platform:longitude\""), ':');
                 if (lng_pos) lng = atof(lng_pos + 1);
             }
             has_geo = 1;
         }
 
-        char title[256] = {0}, id_str[256] = {0}, type_str[256] = {0};
+        char title[256] = {0}, id_str[256] = {0}, type_str[512] = {0};
         json_get_str(content, "title", title, sizeof(title));
         json_get_str(content, "id", id_str, sizeof(id_str));
-        json_get_str(content, "@type", type_str, sizeof(type_str));
+
+        /* @type 是数组，需手动提取 */
+        {
+            const char *tp = strstr(content, "\"@type\"");
+            if (tp) {
+                tp = strchr(tp, '[');
+                if (tp) {
+                    tp++;
+                    const char *end_b = strchr(tp, ']');
+                    if (end_b) {
+                        size_t tlen = (size_t)(end_b - tp);
+                        if (tlen >= sizeof(type_str)) tlen = sizeof(type_str) - 1;
+                        memcpy(type_str, tp, tlen);
+                    }
+                }
+            }
+        }
 
         free(content);
 
