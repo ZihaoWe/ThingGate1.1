@@ -1,0 +1,20 @@
+name: Build and smoke test
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release --parallel 2
+      - if: runner.os == 'Linux'
+        run: python tests/smoke.py build/main
+      - if: runner.os == 'Windows'
+        run: python tests/smoke.py build/Release/main.exe

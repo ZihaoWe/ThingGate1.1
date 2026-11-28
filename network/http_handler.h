@@ -1,7 +1,7 @@
 #ifndef WUGUAN_HTTP_HANDLER_H
 #define WUGUAN_HTTP_HANDLER_H
 
-#include <winsock2.h>
+#include "platform.h"
 #include "../sqlite3.h"
 
 void send_response(SOCKET client_fd, int code, const char *content_type, const char *body);

@@ -1,0 +1,21 @@
+[Unit]
+Description=IoT3503 HTTP and WebSocket server
+After=network.target
+
+[Service]
+Type=simple
+User=iot3503
+Group=iot3503
+WorkingDirectory=/var/lib/iot3503
+ExecStart=/opt/iot3503/main /opt/iot3503/things
+Restart=on-failure
+RestartSec=3
+UMask=0027
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/iot3503
+
+[Install]
+WantedBy=multi-user.target

@@ -3,15 +3,15 @@
 #include <string.h>
 #include <stdarg.h>
 #include <time.h>
-#include <windows.h>
+#include "platform.h"
 #include "telemetry.h"
 
 #define LOG_READ_BYTES 65536
 
-static volatile LONG g_connection_count = 0;
-static CRITICAL_SECTION g_log_lock;
+static platform_atomic g_connection_count = 0;
+static platform_mutex g_log_lock;
 static int g_log_ready = 0;
-static char g_log_path[MAX_PATH] = {0};
+static char g_log_path[1024] = {0};
 
 static void append_text(char *dst, size_t dst_size, const char *src) {
     if (dst == NULL || src == NULL || dst_size == 0) {
@@ -33,7 +33,17 @@ static void json_escape(const char *src, char *dst, size_t dst_size) {
         return;
     }
 
-    for (size_t i = 0; src[i] != '\0'; ++i) {
+    /* A log field may have been truncated in the middle of a UTF-8 character. */
+    size_t valid_len = strlen(src);
+    if (valid_len) {
+        size_t start = valid_len - 1;
+        while (start > 0 && ((unsigned char)src[start] & 0xc0) == 0x80) --start;
+        unsigned char lead = (unsigned char)src[start];
+        size_t width = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+        if (valid_len - start < width) valid_len = start;
+    }
+
+    for (size_t i = 0; i < valid_len; ++i) {
         char c = src[i];
         if (c == '\\' || c == '"') {
             char tmp[3] = {'\\', c, '\0'};
@@ -52,11 +62,7 @@ static void json_escape(const char *src, char *dst, size_t dst_size) {
 }
 
 static void now_text(char *out, size_t out_size) {
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    snprintf(out, out_size, "%04d-%02d-%02d %02d:%02d:%02d.%03d",
-             st.wYear, st.wMonth, st.wDay,
-             st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+    platform_time_text(out, out_size);
 }
 
 void telemetry_init(const char *log_path) {
@@ -66,7 +72,7 @@ void telemetry_init(const char *log_path) {
         strncpy(g_log_path, "server.log", sizeof(g_log_path) - 1);
     }
 
-    InitializeCriticalSection(&g_log_lock);
+    platform_mutex_init(&g_log_lock);
     g_log_ready = 1;
 }
 
@@ -92,28 +98,28 @@ void telemetry_logf(const char *tag, const char *fmt, ...) {
              tag ? tag : "INFO",
              msg_buf);
 
-    EnterCriticalSection(&g_log_lock);
+    platform_mutex_lock(&g_log_lock);
     FILE *fp = fopen(g_log_path, "a");
     if (fp) {
         fputs(line, fp);
         fclose(fp);
     }
-    LeaveCriticalSection(&g_log_lock);
+    platform_mutex_unlock(&g_log_lock);
 }
 
 void telemetry_connection_inc(void) {
-    InterlockedIncrement(&g_connection_count);
+    platform_atomic_add(&g_connection_count, 1);
 }
 
 void telemetry_connection_dec(void) {
-    LONG value = InterlockedDecrement(&g_connection_count);
+    long value = platform_atomic_add(&g_connection_count, -1) - 1;
     if (value < 0) {
-        InterlockedExchange(&g_connection_count, 0);
+        platform_atomic_store(&g_connection_count, 0);
     }
 }
 
 long telemetry_connection_count(void) {
-    return InterlockedCompareExchange(&g_connection_count, 0, 0);
+    return platform_atomic_load(&g_connection_count);
 }
 
 int telemetry_read_logs_json(char *out, size_t out_size, int max_lines) {
@@ -129,10 +135,10 @@ int telemetry_read_logs_json(char *out, size_t out_size, int max_lines) {
         return 0;
     }
 
-    EnterCriticalSection(&g_log_lock);
+    platform_mutex_lock(&g_log_lock);
     FILE *fp = fopen(g_log_path, "rb");
     if (!fp) {
-        LeaveCriticalSection(&g_log_lock);
+        platform_mutex_unlock(&g_log_lock);
         append_text(out, out_size, "],\"count\":0}");
         return 0;
     }
@@ -142,7 +148,7 @@ int telemetry_read_logs_json(char *out, size_t out_size, int max_lines) {
     long read_size = size > LOG_READ_BYTES ? LOG_READ_BYTES : size;
     if (read_size <= 0) {
         fclose(fp);
-        LeaveCriticalSection(&g_log_lock);
+        platform_mutex_unlock(&g_log_lock);
         append_text(out, out_size, "],\"count\":0}");
         return 0;
     }
@@ -151,14 +157,14 @@ int telemetry_read_logs_json(char *out, size_t out_size, int max_lines) {
     char *buf = (char *)calloc((size_t)read_size + 1, 1);
     if (!buf) {
         fclose(fp);
-        LeaveCriticalSection(&g_log_lock);
+        platform_mutex_unlock(&g_log_lock);
         append_text(out, out_size, "],\"count\":0}");
         return 0;
     }
 
     fread(buf, 1, (size_t)read_size, fp);
     fclose(fp);
-    LeaveCriticalSection(&g_log_lock);
+    platform_mutex_unlock(&g_log_lock);
 
     int count = 0;
     int total = 0;

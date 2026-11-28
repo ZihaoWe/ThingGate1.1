@@ -1,5 +1,4 @@
-#include <winsock2.h>
-#include <windows.h>
+#include "platform.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,6 +9,7 @@
 #include "db_queries.h"
 #include "telemetry.h"
 #include "thing_browser.h"
+#include "net_utils.h"
 
 typedef struct job_node {
     SOCKET client_fd;
@@ -20,10 +20,9 @@ typedef struct job_node {
 } job_node;
 
 typedef struct {
-    HANDLE *threads;
     int thread_count;
-    CRITICAL_SECTION lock;
-    CONDITION_VARIABLE cv;
+    platform_mutex lock;
+    platform_cond cv;
     job_node *head;
     job_node *tail;
     const char *db_path;
@@ -33,23 +32,85 @@ typedef struct {
 
 static thread_pool g_pool;
 
+/* TCP may split the headers or body across any number of recv calls. */
+static int read_request(job_node *job) {
+    const size_t header_limit = 16384;
+    char *request = realloc(job->req, header_limit + 1);
+    if (!request) return -1;
+    job->req = request;
+    char *body;
+    while ((body = strstr(request, "\r\n\r\n")) == NULL) {
+        if ((size_t)job->req_len >= header_limit) return -1;
+        int n = recv(job->client_fd, request + job->req_len,
+                     (int)header_limit - job->req_len, 0);
+        if (n <= 0) return -1;
+        job->req_len += n;
+        request[job->req_len] = '\0';
+    }
+    size_t header_size = (size_t)(body + 4 - request);
+    /* Inspect headers only. Header names are case insensitive in HTTP. */
+    char headers[16385];
+    memcpy(headers, request, header_size);
+    headers[header_size] = '\0';
+    platform_str_lower(headers);
+    if (strstr(headers, "\r\ntransfer-encoding:")) return -1;
+    const char *length = strstr(headers, "\r\ncontent-length:");
+    if (length) {
+        char *end;
+        long bytes = strtol(length + strlen("\r\ncontent-length:"), &end, 10);
+        if (bytes < 0 || bytes > 65535 || end == length + strlen("\r\ncontent-length:")) return -1;
+        while (*end == ' ' || *end == '\t') ++end;
+        if (*end != '\r' || end[1] != '\n') return -1;
+        size_t total = header_size + (size_t)bytes;
+        if (total > (size_t)job->req_len) {
+            request = realloc(job->req, total + 1);
+            if (!request) return -1;
+            job->req = request;
+            if (recv_all(job->client_fd, (unsigned char *)request + job->req_len,
+                         total - (size_t)job->req_len) != 0) return -1;
+            job->req_len = (int)total;
+            request[total] = '\0';
+        }
+    }
+    return 0;
+}
+
+#ifdef _WIN32
 static DWORD WINAPI pool_worker(LPVOID param) {
+#else
+static void *pool_worker(void *param) {
+#endif
     thread_pool *pool = (thread_pool *)param;
     while (1) {
-        EnterCriticalSection(&pool->lock);
+        platform_mutex_lock(&pool->lock);
         while (!pool->head) {
-            SleepConditionVariableCS(&pool->cv, &pool->lock, INFINITE);
+            platform_cond_wait(&pool->cv, &pool->lock);
         }
         job_node *job = pool->head;
         pool->head = job->next;
         if (!pool->head) {
             pool->tail = NULL;
         }
-        LeaveCriticalSection(&pool->lock);
+        platform_mutex_unlock(&pool->lock);
 
+#ifdef _WIN32
+        /* Detach the event before restoring blocking mode. */
+        WSAEventSelect(job->client_fd, NULL, 0);
         u_long mode = 0;
         ioctlsocket(job->client_fd, FIONBIO, &mode);
-        WSAEventSelect(job->client_fd, NULL, 0);
+#endif
+
+        platform_read_timeout(job->client_fd, 15000);
+        int request_ok = read_request(job);
+        platform_read_timeout(job->client_fd, 0);
+        if (request_ok != 0) {
+            send_response(job->client_fd, 400, "text/plain", "Invalid or incomplete request");
+            telemetry_connection_dec();
+            closesocket(job->client_fd);
+            free(job->req);
+            free(job);
+            continue;
+        }
 
         sqlite3 *db = NULL;
         if (sqlite3_open(pool->db_path, &db) != SQLITE_OK) {
@@ -141,11 +202,9 @@ static DWORD WINAPI pool_worker(LPVOID param) {
     return 0;
 }
 
-void pool_start(int thread_count, const char *db_path, const char *web_root, const char *things_dir) {
+int pool_start(int thread_count, const char *db_path, const char *web_root, const char *things_dir) {
     if (thread_count <= 0) {
-        SYSTEM_INFO sysinfo;
-        GetSystemInfo(&sysinfo);
-        thread_count = (int)(sysinfo.dwNumberOfProcessors * 2);
+        thread_count = platform_cpu_count() * 2;
         if (thread_count < 2) thread_count = 2;
     }
 
@@ -154,12 +213,35 @@ void pool_start(int thread_count, const char *db_path, const char *web_root, con
     g_pool.db_path = db_path;
     g_pool.web_root = web_root;
     g_pool.things_dir = things_dir;
-    InitializeCriticalSection(&g_pool.lock);
-    InitializeConditionVariable(&g_pool.cv);
-    g_pool.threads = (HANDLE *)calloc((size_t)thread_count, sizeof(HANDLE));
-    for (int i = 0; i < thread_count; ++i) {
-        g_pool.threads[i] = CreateThread(NULL, 0, pool_worker, &g_pool, 0, NULL);
+    platform_mutex_init(&g_pool.lock);
+    platform_cond_init(&g_pool.cv);
+#ifndef _WIN32
+    /* Handlers use large JSON buffers; musl's default thread stack is too small. */
+    pthread_attr_t attributes;
+    if (pthread_attr_init(&attributes) != 0) return -1;
+    if (pthread_attr_setstacksize(&attributes, 2 * 1024 * 1024) != 0) {
+        pthread_attr_destroy(&attributes);
+        return -1;
     }
+#endif
+    for (int i = 0; i < thread_count; ++i) {
+#ifdef _WIN32
+        HANDLE thread = CreateThread(NULL, 0, pool_worker, &g_pool, 0, NULL);
+        if (!thread) return -1;
+        CloseHandle(thread);
+#else
+        pthread_t thread;
+        if (pthread_create(&thread, &attributes, pool_worker, &g_pool) != 0) {
+            pthread_attr_destroy(&attributes);
+            return -1;
+        }
+        pthread_detach(thread);
+#endif
+    }
+#ifndef _WIN32
+    pthread_attr_destroy(&attributes);
+#endif
+    return 0;
 }
 
 void pool_submit(SOCKET client_fd, const char *req, int req_len, const char *client_ip) {
@@ -187,7 +269,7 @@ void pool_submit(SOCKET client_fd, const char *req, int req_len, const char *cli
         strncpy(job->client_ip, client_ip, sizeof(job->client_ip) - 1);
     }
 
-    EnterCriticalSection(&g_pool.lock);
+    platform_mutex_lock(&g_pool.lock);
     job->next = NULL;
     if (g_pool.tail) {
         g_pool.tail->next = job;
@@ -196,6 +278,6 @@ void pool_submit(SOCKET client_fd, const char *req, int req_len, const char *cli
         g_pool.head = job;
         g_pool.tail = job;
     }
-    WakeConditionVariable(&g_pool.cv);
-    LeaveCriticalSection(&g_pool.lock);
+    platform_cond_signal(&g_pool.cv);
+    platform_mutex_unlock(&g_pool.lock);
 }

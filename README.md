@@ -1,6 +1,8 @@
 # 物关 C 服务 (IoT Thing Gateway)
 
-基于 C17 + Winsock2 的轻量级 HTTP/WebSocket 服务端，支持 W3C Thing Description 物模型、拓扑树、地理围栏检索、全文搜索、动态属性模拟和 WebSocket 实时推送。
+基于 C17 的轻量级 HTTP/WebSocket 服务端，支持 Windows 和 Linux（Ubuntu），支持 W3C Thing Description 物模型、拓扑树、地理围栏检索、全文搜索、动态属性模拟和 WebSocket 实时推送。
+
+Ubuntu 编译、systemd 自启动和目录权限配置见 [Ubuntu 部署说明](deploy/ubuntu.md)。
 
 ## 项目结构
 
@@ -17,6 +19,8 @@
 │
 └── network/                       # 网络层
     ├── server.c / server.h        # TCP 事件循环、WSAEventSelect 多路复用
+    ├── server_posix.c             # Linux TCP 事件循环、poll 多路复用
+    ├── platform.c/.h              # 跨平台 socket 类型、锁、时间和目录枚举
     ├── thread_pool.c/.h           # 线程池，并发处理 HTTP 请求
     ├── http_handler.c/.h          # HTTP 响应构造、文件发送、POST body 解析
     ├── ws_handler.c/.h            # WebSocket 握手、帧收发、SHA1/base64
@@ -31,11 +35,37 @@
 
 ### 环境要求
 
-- Windows 10/11 或 Windows Server 2016+
-- CMake ≥ 3.15
-- MinGW-w64 (推荐 CLion 自带) 或 MSVC
+- Ubuntu 22.04/24.04，或 Windows 10/11、Windows Server 2016+
+- CMake ≥ 3.16
+- Ubuntu 使用 GCC；Windows 使用现代 MinGW-w64 或支持 C17 的 MSVC
+- 源码使用 UTF-8 和中文标识符，需要支持 UTF-8 标识符的编译器（旧版 GCC 8 不支持直接编译）
 
-### 编译
+### Ubuntu 编译与运行
+
+在项目根目录执行：
+
+```bash
+sudo apt update
+sudo apt install -y build-essential cmake
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 2
+./build/main ./things
+```
+
+浏览器访问 `http://服务器IP:3000/`。程序监听所有 IPv4 网卡的 3000 端口，
+`thing.db` 和 `server.log` 写入当前工作目录；首页从当前工作目录读取 `example.html`。
+SQLite 已包含在源码中，无需额外安装 SQLite 开发包。
+
+可选接口回归测试（需要 Python 3，且 3000 端口未被占用）：
+
+```bash
+python3 tests/smoke.py build/main
+```
+
+测试会在临时目录启动和关闭自己的服务实例，检查 HTTP、SQLite、TD 搜索/地理检索、
+分段请求、WebSocket、客户端断开、并发请求和日志。
+
+### Windows 编译
 
 ```powershell
 # 配置
@@ -45,7 +75,7 @@ cmake -S . -B cmake-build-debug -G "MinGW Makefiles"
 cmake --build cmake-build-debug --target main
 ```
 
-### 运行
+### Windows 运行
 
 ```powershell
 # 默认自动探测数据目录
@@ -104,8 +134,6 @@ things/
 
 ## 部署到 Windows 服务器
 
-参见 [系统部署方法.md](系统部署方法.md)
-
 简要步骤：
 1. 编译 `main.exe`，复制到服务器
 2. 创建 `things/` 数据目录，放入 TD JSON 文件
@@ -114,8 +142,8 @@ things/
 
 ## 技术特点
 
-- **单文件部署**：编译产物仅一个 `main.exe`，无运行时依赖（SQLite 已内嵌）
-- **事件驱动**：WSAEventSelect 多路复用 + 线程池，支持高并发连接
+- **SQLite 内嵌**：无需独立数据库服务；程序旁仍需部署页面和 JSON 数据文件，二进制按目标系统编译
+- **事件驱动**：Windows 使用 WSAEventSelect，Linux 使用 poll，共享线程池和业务代码
 - **CORS 支持**：所有响应自动包含跨域头
 - **URL 解码**：自动处理前端 `encodeURIComponent` 编码的 URN
 - **毫秒级日志**：`server.log` 记录所有请求/响应/连接事件

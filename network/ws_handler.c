@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
-#include <winsock2.h>
+#include "platform.h"
 #include "ws_handler.h"
 #include "net_utils.h"
 #include "json_parse.h"
@@ -194,10 +194,10 @@ int ws_send_text(SOCKET fd, const char *text) {
         header_len = 4;
     }
 
-    if (send(fd, (const char *)header, (int)header_len, 0) <= 0) {
+    if (send_all(fd, header, header_len) != 0) {
         return -1;
     }
-    if (send(fd, text, (int)len, 0) <= 0) {
+    if (send_all(fd, text, len) != 0) {
         return -1;
     }
     return 0;
@@ -310,5 +310,5 @@ int ws_handshake(SOCKET fd, const char *req) {
              "Sec-WebSocket-Accept: %s\r\n\r\n",
              accept_key);
 
-    return send(fd, response, (int)strlen(response), 0) > 0 ? 0 : -1;
+    return send_all(fd, response, strlen(response));
 }

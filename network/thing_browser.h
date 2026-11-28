@@ -1,7 +1,7 @@
 #ifndef WUGUAN_THING_BROWSER_H
 #define WUGUAN_THING_BROWSER_H
 
-#include <winsock2.h>
+#include "platform.h"
 
 /* ThingBrowser 统一入口：根据 method + path 分发到对应处理器 */
 int tb_dispatch(SOCKET client_fd, const char *method, const char *path,

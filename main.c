@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <windows.h>
+#include "network/platform.h"
 #include "store/thing.h"
 #include "network/server.h"
 
@@ -11,12 +11,11 @@ static void find_things_dir(char *out, size_t out_size) {
     /* 按优先级尝试多个路径 */
     const char *candidates[] = {
         "things",                              /* 项目根目录下的 things/ */
-        "ThingBrowser-main\\backend\\things",  /* ThingBrowser 子项目 */
-        "..\\things",                          /* 从 cmake-build-debug 向上 */
+        "ThingBrowser-main/backend/things",     /* ThingBrowser 子项目 */
+        "../things",                           /* 从构建目录向上 */
     };
     for (int i = 0; i < 3; i++) {
-        DWORD attr = GetFileAttributesA(candidates[i]);
-        if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        if (platform_is_directory(candidates[i])) {
             strncpy(out, candidates[i], out_size - 1);
             return;
         }
@@ -26,10 +25,10 @@ static void find_things_dir(char *out, size_t out_size) {
 }
 
 int main(int argc, char *argv[]) {
+#ifdef _WIN32
     SetConsoleOutputCP(65001);
-    setvbuf(stdout, NULL, _IOFBF, 1024);
-
-    数据访问层 dao;
+#endif
+    setvbuf(stdout, NULL, _IONBF, 0);
 
     char things_dir[512] = {0};
     /* 优先从命令行读取数据目录: main.exe <things_dir> */

@@ -1,7 +1,7 @@
 #ifndef WUGUAN_WS_HANDLER_H
 #define WUGUAN_WS_HANDLER_H
 
-#include <winsock2.h>
+#include "platform.h"
 #include "../sqlite3.h"
 
 int ws_handshake(SOCKET fd, const char *req);

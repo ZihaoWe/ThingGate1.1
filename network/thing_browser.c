@@ -7,7 +7,7 @@
 #include "ws_handler.h"
 #include "telemetry.h"
 #include "net_utils.h"
-#include <windows.h>
+#include "platform.h"
 
 /* ================================================================
  *  内部常量
@@ -19,48 +19,38 @@
 /* ================================================================
  *  动态模拟数据（用临界区保护，从 HTTP 和 WS 两侧访问）
  * ================================================================ */
-static volatile LONG g_parking_spaces = 150;
-static volatile LONG g_canteen_count  = 200;
-static volatile LONG g_gate_count     = 100;
-static CRITICAL_SECTION g_mock_lock;
-static volatile LONG g_mock_lock_init = 0;
+static platform_atomic g_parking_spaces = 150;
+static platform_atomic g_canteen_count  = 200;
+static platform_atomic g_gate_count     = 100;
+static platform_mutex g_mock_lock = PLATFORM_MUTEX_INITIALIZER;
 
-static void mock_lock_init(void) {
-    if (InterlockedCompareExchange(&g_mock_lock_init, 1, 0) == 0) {
-        InitializeCriticalSection(&g_mock_lock);
-    }
-}
-
-/* 每 10 秒刷新一次停车场 */
 static int parking_spaces_snapshot(void) {
     static time_t last = 0;
-    mock_lock_init();
-    EnterCriticalSection(&g_mock_lock);
+    platform_mutex_lock(&g_mock_lock);
     time_t now = time(NULL);
     if (now - last >= 10) {
         last = now;
         int diff = (rand() % 3) - 1;
-        LONG val = InterlockedExchangeAdd(&g_parking_spaces, diff);
-        if (val < 0)  InterlockedExchange(&g_parking_spaces, 0);
-        if (val > 200) InterlockedExchange(&g_parking_spaces, 200);
+        long val = platform_atomic_add(&g_parking_spaces, diff);
+        if (val < 0)  platform_atomic_store(&g_parking_spaces, 0);
+        if (val > 200) platform_atomic_store(&g_parking_spaces, 200);
     }
-    LONG v = InterlockedCompareExchange(&g_parking_spaces, 0, 0);
-    LeaveCriticalSection(&g_mock_lock);
+    long v = platform_atomic_load(&g_parking_spaces);
+    platform_mutex_unlock(&g_mock_lock);
     return (int)v;
 }
 
 /* 每 500ms 刷新食堂人数（按时间戳近似） */
 static int canteen_count_snapshot(void) {
-    mock_lock_init();
-    LONG v = InterlockedCompareExchange(&g_canteen_count, 0, 0);
+    long v = platform_atomic_load(&g_canteen_count);
     /* 基于当前时间的伪随机抖动 */
-    int tick = (int)(time(NULL) * 1000 + GetTickCount()) % 10;
+    int tick = (int)(platform_tick_ms() % 10);
     static int diffs[] = { -5, -2, 0, 2, 5 };
     int diff = diffs[tick % 5];
-    LONG nv = v + diff;
+    long nv = v + diff;
     if (nv < 0) nv = 0;
     if (nv > 400) nv = 400;
-    InterlockedExchange(&g_canteen_count, nv);
+    platform_atomic_store(&g_canteen_count, nv);
     return (int)nv;
 }
 
@@ -323,26 +313,23 @@ static void handle_things_search(SOCKET fd, const char *path,
     make_things_path(td_dir, sizeof(td_dir), things_dir, "TD", "");
 
     /* 枚举 TD 目录下所有 JSON 文件 */
-    char search_pattern[MAX_PATH_LEN];
-    snprintf(search_pattern, sizeof(search_pattern), "%s\\*.json", td_dir);
-
-    WIN32_FIND_DATAA fd_data;
-    HANDLE hFind = FindFirstFileA(search_pattern, &fd_data);
-    if (hFind == INVALID_HANDLE_VALUE) {
+    platform_dir *dir = platform_dir_open(td_dir);
+    if (!dir) {
         send_response(fd, 200, "application/json", "[]");
         return;
     }
 
     char result[MAX_BODY_LEN] = {0};
-    strcat_s(result, sizeof(result), "[");
+    platform_str_append(result, sizeof(result), "[");
     int first = 1;
     char query_lower[256];
-    strncpy_s(query_lower, sizeof(query_lower), query, _TRUNCATE);
-    _strlwr_s(query_lower, sizeof(query_lower));
+    platform_str_copy(query_lower, sizeof(query_lower), query);
+    platform_str_lower(query_lower);
 
-    do {
+    const char *filename;
+    while ((filename = platform_dir_next_json(dir)) != NULL) {
         char file_path[MAX_PATH_LEN];
-        snprintf(file_path, sizeof(file_path), "%s\\%s", td_dir, fd_data.cFileName);
+        snprintf(file_path, sizeof(file_path), "%s/%s", td_dir, filename);
         size_t file_len = 0;
         char *content = read_file_all(file_path, &file_len);
         if (!content) continue;
@@ -355,10 +342,10 @@ static void handle_things_search(SOCKET fd, const char *path,
         json_get_str(content, "id", id_str, sizeof(id_str));
 
         char title_lower[256], addr_lower[256];
-        strncpy_s(title_lower, sizeof(title_lower), title, _TRUNCATE);
-        _strlwr_s(title_lower, sizeof(title_lower));
-        strncpy_s(addr_lower, sizeof(addr_lower), address, _TRUNCATE);
-        _strlwr_s(addr_lower, sizeof(addr_lower));
+        platform_str_copy(title_lower, sizeof(title_lower), title);
+        platform_str_lower(title_lower);
+        platform_str_copy(addr_lower, sizeof(addr_lower), address);
+        platform_str_lower(addr_lower);
 
         if (strstr(title_lower, query_lower) || strstr(addr_lower, query_lower)) {
             matched = 1;
@@ -375,7 +362,7 @@ static void handle_things_search(SOCKET fd, const char *path,
 
             /* 去掉文件名中的 .json 作为 id */
             char short_id[128];
-            strncpy_s(short_id, sizeof(short_id), fd_data.cFileName, _TRUNCATE);
+            platform_str_copy(short_id, sizeof(short_id), filename);
             char *dot = strrchr(short_id, '.');
             if (dot) *dot = '\0';
 
@@ -384,13 +371,13 @@ static void handle_things_search(SOCKET fd, const char *path,
                 "\"path\":\"%s\",\"urn\":\"%s\"}",
                 first ? "" : ",",
                 short_id, escaped_title, escaped_addr, escaped_id);
-            strcat_s(result, sizeof(result), item);
+            platform_str_append(result, sizeof(result), item);
             first = 0;
         }
-    } while (FindNextFileA(hFind, &fd_data));
-    FindClose(hFind);
+    }
+    platform_dir_close(dir);
 
-    strcat_s(result, sizeof(result), "]");
+    platform_str_append(result, sizeof(result), "]");
     send_response(fd, 200, "application/json", result);
 }
 
@@ -419,23 +406,20 @@ static void handle_things_geo(SOCKET fd, const char *path,
 
     char td_dir[MAX_PATH_LEN];
     make_things_path(td_dir, sizeof(td_dir), things_dir, "TD", "");
-    char search_pattern[MAX_PATH_LEN];
-    snprintf(search_pattern, sizeof(search_pattern), "%s\\*.json", td_dir);
-
-    WIN32_FIND_DATAA fd_data;
-    HANDLE hFind = FindFirstFileA(search_pattern, &fd_data);
-    if (hFind == INVALID_HANDLE_VALUE) {
+    platform_dir *dir = platform_dir_open(td_dir);
+    if (!dir) {
         send_response(fd, 200, "application/json", "[]");
         return;
     }
 
     char result[MAX_BODY_LEN] = {0};
-    strcat_s(result, sizeof(result), "[");
+    platform_str_append(result, sizeof(result), "[");
     int first = 1;
 
-    do {
+    const char *filename;
+    while ((filename = platform_dir_next_json(dir)) != NULL) {
         char file_path[MAX_PATH_LEN];
-        snprintf(file_path, sizeof(file_path), "%s\\%s", td_dir, fd_data.cFileName);
+        snprintf(file_path, sizeof(file_path), "%s/%s", td_dir, filename);
         size_t file_len = 0;
         char *content = read_file_all(file_path, &file_len);
         if (!content) continue;
@@ -508,13 +492,13 @@ static void handle_things_geo(SOCKET fd, const char *path,
                 "\"type\":\"%s\",\"title\":\"%s\"}",
                 first ? "" : ",",
                 escaped_id, lng, lat, single_type, escaped_title);
-            strcat_s(result, sizeof(result), item);
+            platform_str_append(result, sizeof(result), item);
             first = 0;
         }
-    } while (FindNextFileA(hFind, &fd_data));
-    FindClose(hFind);
+    }
+    platform_dir_close(dir);
 
-    strcat_s(result, sizeof(result), "]");
+    platform_str_append(result, sizeof(result), "]");
     send_response(fd, 200, "application/json", result);
 }
 
@@ -535,7 +519,7 @@ static void handle_thing_td(SOCKET fd, const char *path,
 
     /* 去除查询参数 */
     char urn_clean[256];
-    strncpy_s(urn_clean, sizeof(urn_clean), urn, _TRUNCATE);
+    platform_str_copy(urn_clean, sizeof(urn_clean), urn);
     char *q = strchr(urn_clean, '?');
     if (q) *q = '\0';
 
@@ -571,8 +555,9 @@ static void handle_thing_td(SOCKET fd, const char *path,
         "Access-Control-Allow-Origin: *\r\n"
         "Connection: close\r\n"
         "Content-Length: %zu\r\n\r\n", file_len);
-    send(fd, header, (int)strlen(header), 0);
-    send(fd, content, (int)file_len, 0);
+    if (send_all(fd, header, strlen(header)) == 0) {
+        send_all(fd, content, file_len);
+    }
     free(content);
 }
 
@@ -613,8 +598,9 @@ static void handle_proxy_property(SOCKET fd, const char *path,
             "Access-Control-Allow-Origin: *\r\n"
             "Connection: close\r\n"
             "Content-Length: %zu\r\n\r\n", file_len);
-        send(fd, header, (int)strlen(header), 0);
-        send(fd, html, (int)file_len, 0);
+        if (send_all(fd, header, strlen(header)) == 0) {
+            send_all(fd, html, file_len);
+        }
         free(html);
     } else {
         send_response(fd, 404, "application/json",
@@ -640,7 +626,7 @@ int tb_dispatch(SOCKET client_fd, const char *method, const char *path,
             "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
             "Connection: close\r\n"
             "Content-Length: 0\r\n\r\n";
-        send(client_fd, resp, (int)strlen(resp), 0);
+        send_all(client_fd, resp, strlen(resp));
         return 0;
     }
 
@@ -689,7 +675,6 @@ int tb_dispatch(SOCKET client_fd, const char *method, const char *path,
  *  WebSocket 推送会话处理
  * ================================================================ */
 int tb_ws_session(SOCKET fd, const char *path, const char *client_ip) {
-    mock_lock_init();
 
     if (strstr(path, "/events/peopleCount")) {
         /* 大楼闸门人数推送 */
@@ -707,7 +692,7 @@ int tb_ws_session(SOCKET fd, const char *path, const char *client_ip) {
             }
 
             /* 500ms 推送 */
-            Sleep(500);
+            platform_sleep_ms(500);
 
             int diff = 0;
             if (gate_state == 0) diff = rand() % 3;       /* 0,1,2 */
@@ -773,7 +758,7 @@ int tb_ws_session(SOCKET fd, const char *path, const char *client_ip) {
 
         /* 保持连接，每 2 秒发送同一帧 */
         while (1) {
-            Sleep(2000);
+            platform_sleep_ms(2000);
             if (ws_send_text(fd, frame) != 0) {
                 telemetry_logf("WS_CLOSE", "videoStream 客户端断开 ip=%s", client_ip);
                 break;

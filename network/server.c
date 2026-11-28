@@ -77,7 +77,13 @@ int server_run(const char *db_path, const char *web_root, const char *things_dir
     telemetry_init(log_path);
     telemetry_logf("START", "server listening on %d", PORT);
 
-    pool_start(0, db_path, web_root, things_dir);
+    if (pool_start(0, db_path, web_root, things_dir) != 0) {
+        telemetry_logf("ERROR", "could not start worker threads");
+        closesocket(server_fd);
+        sqlite3_close(db);
+        WSACleanup();
+        return -1;
+    }
 
     WSAEVENT events[WSA_MAXIMUM_WAIT_EVENTS];
     SOCKET sockets[WSA_MAXIMUM_WAIT_EVENTS];
@@ -147,9 +153,9 @@ int server_run(const char *db_path, const char *web_root, const char *things_dir
             }
             req[n] = '\0';
 
-            pool_submit(sock, req, n, client_ips[index]);
-
+            WSAEventSelect(sock, NULL, 0);
             WSACloseEvent(events[index]);
+            pool_submit(sock, req, n, client_ips[index]);
             event_count--;
             if (index != event_count) {
                 events[index] = events[event_count];

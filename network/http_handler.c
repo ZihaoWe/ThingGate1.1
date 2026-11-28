@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <winsock2.h>
+#include "platform.h"
 #include "http_handler.h"
 #include "net_utils.h"
 #include "json_parse.h"
@@ -47,8 +47,12 @@ void send_response(SOCKET client_fd, int code, const char *content_type, const c
     char log_preview[256] = {0};
     if (body && body_len > 0) {
         int preview_len = body_len > 200 ? 200 : body_len;
+        /* Do not cut a UTF-8 character in the log preview. */
+        while (preview_len > 0 && ((unsigned char)body[preview_len] & 0xc0) == 0x80) {
+            --preview_len;
+        }
         memcpy(log_preview, body, (size_t)preview_len);
-        if (body_len > 200) strcat_s(log_preview, sizeof(log_preview), "...");
+        if (body_len > 200) platform_str_append(log_preview, sizeof(log_preview), "...");
     }
     telemetry_logf("RESP", "HTTP %d %s | %s", code, content_type, log_preview);
 
@@ -60,8 +64,9 @@ void send_response(SOCKET client_fd, int code, const char *content_type, const c
              "Connection: close\r\n"
              "Content-Length: %d\r\n\r\n",
              code, status_text, content_type, body_len);
-    send(client_fd, header, (int)strlen(header), 0);
-    send(client_fd, body, body_len, 0);
+    if (send_all(client_fd, header, strlen(header)) == 0) {
+        send_all(client_fd, body, (size_t)body_len);
+    }
 }
 
 void send_file(SOCKET client_fd, const char *path) {
